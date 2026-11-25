@@ -64,7 +64,15 @@ func (cfg *apiConfig) handlerMetrics(w http.ResponseWriter, req *http.Request) {
 }
 
 func (cfg *apiConfig) handlerReset(w http.ResponseWriter, req *http.Request) {
+	if cfg.pf != "dev" {
+		respondWithError(w, http.StatusForbidden, "No touchy")
+		return
+	}
 	cfg.fileserverHits.Swap(0)
+	if err := cfg.db.DeleteUsers(req.Context()); err != nil {
+		log.Printf("%v", err)
+		respondWithError(w, 500, "dabadeedabadie")
+	}
 	w.WriteHeader(http.StatusOK)
 }
 
@@ -102,4 +110,32 @@ func (cfg *apiConfig) handlerValidate(w http.ResponseWriter, req *http.Request) 
 	}
 
 	respondWithJSON(w, 200, seriouslyWhy)
+}
+
+func (cfg *apiConfig) handlerCreateUser(w http.ResponseWriter, req *http.Request) {
+
+	dec := json.NewDecoder(req.Body)
+	var params struct {
+		Email string `json:"email"`
+	}
+
+	if err := dec.Decode(&params); err != nil {
+		respondWithError(w, http.StatusBadRequest, "Problem creating user")
+		return
+	}
+
+	userData, err := cfg.db.CreateUser(req.Context(), params.Email)
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, "Problem creating user")
+		return
+	}
+
+	payload := user{
+		ID:        userData.ID,
+		CreatedAt: userData.CreatedAt,
+		UpdatedAt: userData.UpdatedAt,
+		Email:     userData.Email,
+	}
+
+	respondWithJSON(w, http.StatusCreated, payload)
 }

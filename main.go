@@ -1,28 +1,55 @@
 package main
 
 import (
+	"database/sql"
 	"io"
 	"log"
 	"net/http"
+	"os"
 	"strings"
 	"sync/atomic"
 	"time"
+
+	_ "github.com/lib/pq"
+
+	"github.com/google/uuid"
+	"github.com/grimahed/chirpy/internal/database"
+	"github.com/joho/godotenv"
 )
 
 type apiConfig struct {
 	fileserverHits atomic.Int32
+	db             *database.Queries
+	pf             string
+}
+
+type user struct {
+	ID        uuid.UUID `json:"id"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+	Email     string    `json:"email"`
 }
 
 func main() {
+	godotenv.Load()
+	dbURL := os.Getenv("DB_URL")
+	platform := os.Getenv("PLATFORM")
+
+	db, err := sql.Open("postgres", dbURL)
+	if err != nil {
+		log.Fatal(err)
+	}
+	dbQueries := database.New(db)
+
+	apiCfg := apiConfig{
+		fileserverHits: atomic.Int32{},
+		db:             dbQueries,
+		pf:             platform,
+	}
+
 	ServeMux := http.NewServeMux()
-	apiCfg := apiConfig{}
 
 	ServeMux.HandleFunc("GET /api/healthz", func(w http.ResponseWriter, req *http.Request) {
-
-		/*bodyBytes, err := io.ReadAll(req.Body)
-		if err != nil {
-			http.Error(w, "Where anything?", http.StatusInternalServerError)
-		}*/
 
 		readThis := strings.NewReader("OK")
 		read, err := io.ReadAll(readThis)
@@ -37,6 +64,7 @@ func main() {
 	ServeMux.HandleFunc("GET /admin/metrics", apiCfg.handlerMetrics)
 	ServeMux.HandleFunc("POST /admin/reset", apiCfg.handlerReset)
 	ServeMux.HandleFunc("POST /api/validate_chirp", apiCfg.handlerValidate)
+	ServeMux.HandleFunc("POST /api/users", apiCfg.handlerCreateUser)
 
 	ServeMux.Handle("/app/", apiCfg.middlewareMetricsInc(http.StripPrefix("/app", http.FileServer(http.Dir(".")))))
 	s := &http.Server{
