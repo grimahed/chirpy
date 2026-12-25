@@ -63,9 +63,11 @@ func main() {
 
 	ServeMux.HandleFunc("GET /admin/metrics", apiCfg.handlerMetrics)
 	ServeMux.HandleFunc("POST /admin/reset", apiCfg.handlerReset)
-	ServeMux.HandleFunc("POST /api/validate_chirp", apiCfg.handlerValidate)
+	ServeMux.HandleFunc("POST /api/chirps", apiCfg.handlerValidateAndPost)
 	ServeMux.HandleFunc("POST /api/users", apiCfg.handlerCreateUser)
-
+	ServeMux.HandleFunc("POST /api/login", apiCfg.handlerLogin)
+	ServeMux.HandleFunc("GET /api/chirps", apiCfg.handlerGetChirps)
+	ServeMux.HandleFunc("GET /api/chirps/{chirpID}", apiCfg.handlerGetChirp)
 	ServeMux.Handle("/app/", apiCfg.middlewareMetricsInc(http.StripPrefix("/app", http.FileServer(http.Dir(".")))))
 	s := &http.Server{
 		Addr:         ":8080",

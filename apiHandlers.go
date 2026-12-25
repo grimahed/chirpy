@@ -6,7 +6,20 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/grimahed/chirpy/internal/auth"
+	"github.com/grimahed/chirpy/internal/database"
 )
+
+type Chirp struct {
+	ID        uuid.UUID `json:"id"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+	Body      string    `json:"body"`
+	UserID    uuid.UUID `json:"user_id"`
+}
 
 func respondWithJSON(w http.ResponseWriter, statusCode int, payload interface{}) {
 	b, err := json.Marshal(payload)
@@ -76,14 +89,15 @@ func (cfg *apiConfig) handlerReset(w http.ResponseWriter, req *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
-func (cfg *apiConfig) handlerValidate(w http.ResponseWriter, req *http.Request) {
+func (cfg *apiConfig) handlerValidateAndPost(w http.ResponseWriter, req *http.Request) {
 	if req.Method != http.MethodPost {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
 
 	type pleaseChirp struct {
-		Body string `json:"body"`
+		Body   string    `json:"body"`
+		UserID uuid.UUID `json:"user_id"`
 	}
 
 	maybe := pleaseChirp{}
@@ -101,22 +115,92 @@ func (cfg *apiConfig) handlerValidate(w http.ResponseWriter, req *http.Request) 
 
 	newBody := naughtyWordFilterer(maybe.Body)
 
-	type thisIsObnoxious struct {
+	params := database.CreateChirpParams{
+		Body:   newBody,
+		UserID: maybe.UserID,
+	}
+	/*type filteredChirp struct {
 		Body string `json:"cleaned_body"`
 	}
 
-	seriouslyWhy := thisIsObnoxious{
+	chirp := filteredChirp{
 		Body: newBody,
+	}*/
+
+	chirp, err := cfg.db.CreateChirp(req.Context(), params)
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, "Server Error")
+		return
 	}
 
-	respondWithJSON(w, 200, seriouslyWhy)
+	chirpToPost := Chirp{
+		ID:        chirp.ID,
+		CreatedAt: chirp.CreatedAt,
+		UpdatedAt: chirp.UpdatedAt,
+		Body:      chirp.Body,
+		UserID:    chirp.UserID,
+	}
+
+	respondWithJSON(w, http.StatusCreated, chirpToPost)
+}
+
+func (cfg *apiConfig) handlerGetChirp(w http.ResponseWriter, req *http.Request) {
+	maybeID := req.PathValue("chirpID")
+	chirpID, err := uuid.Parse(maybeID)
+	if err != nil {
+		log.Printf("%v", err)
+		respondWithError(w, http.StatusInternalServerError, "server on fire")
+		return
+	}
+
+	chirp, err := cfg.db.GetChirp(req.Context(), chirpID)
+	if err != nil {
+		log.Printf("%v", err)
+		respondWithError(w, http.StatusNotFound, "chirp doesn't exist")
+		return
+	}
+
+	chirpwithJSON := Chirp{
+		ID:        chirp.ID,
+		CreatedAt: chirp.CreatedAt,
+		UpdatedAt: chirp.UpdatedAt,
+		Body:      chirp.Body,
+		UserID:    chirp.UserID,
+	}
+
+	respondWithJSON(w, http.StatusOK, chirpwithJSON)
+}
+
+func (cfg *apiConfig) handlerGetChirps(w http.ResponseWriter, req *http.Request) {
+	Chirps, err := cfg.db.GetAllChirps(req.Context())
+	if err != nil {
+		log.Printf("%v", err)
+		respondWithError(w, 500, "bird not found, or bird failed flight")
+		return
+	}
+
+	chirpArray := make([]Chirp, 0, len(Chirps))
+
+	for i := range Chirps {
+		chirpGotten := Chirp{
+			ID:        Chirps[i].ID,
+			CreatedAt: Chirps[i].CreatedAt,
+			UpdatedAt: Chirps[i].UpdatedAt,
+			Body:      Chirps[i].Body,
+			UserID:    Chirps[i].UserID,
+		}
+		chirpArray = append(chirpArray, chirpGotten)
+	}
+
+	respondWithJSON(w, http.StatusOK, chirpArray)
 }
 
 func (cfg *apiConfig) handlerCreateUser(w http.ResponseWriter, req *http.Request) {
 
 	dec := json.NewDecoder(req.Body)
 	var params struct {
-		Email string `json:"email"`
+		Email    string `json:"email"`
+		Password string `json:"password"`
 	}
 
 	if err := dec.Decode(&params); err != nil {
@@ -124,7 +208,18 @@ func (cfg *apiConfig) handlerCreateUser(w http.ResponseWriter, req *http.Request
 		return
 	}
 
-	userData, err := cfg.db.CreateUser(req.Context(), params.Email)
+	hashPassword, err := auth.HashPassword(params.Password)
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, "something went wrong")
+		return
+	}
+
+	uParams := database.CreateUserParams{
+		Email:          params.Email,
+		HashedPassword: hashPassword,
+	}
+
+	userData, err := cfg.db.CreateUser(req.Context(), uParams)
 	if err != nil {
 		respondWithError(w, http.StatusInternalServerError, "Problem creating user")
 		return
@@ -138,4 +233,40 @@ func (cfg *apiConfig) handlerCreateUser(w http.ResponseWriter, req *http.Request
 	}
 
 	respondWithJSON(w, http.StatusCreated, payload)
+}
+
+func (cfg *apiConfig) handlerLogin(w http.ResponseWriter, req *http.Request) {
+	dec := json.NewDecoder(req.Body)
+	var param struct {
+		Email    string `json:"email"`
+		Password string `json:"password"`
+	}
+	if err := dec.Decode(&param); err != nil {
+		respondWithError(w, http.StatusBadRequest, "invalid input")
+		return
+	}
+
+	userData, err := cfg.db.GetUser(req.Context(), param.Email)
+	if err != nil {
+		respondWithError(w, http.StatusUnauthorized, "Incorrect email or password")
+		return
+	}
+
+	isValid, err := auth.CheckPasswordHash(param.Password, userData.HashedPassword)
+	if isValid == false || err != nil {
+		respondWithError(w, http.StatusUnauthorized, "Incorrect email or password")
+		return
+	}
+
+	if isValid {
+		payload := user{
+			ID:        userData.ID,
+			CreatedAt: userData.CreatedAt,
+			UpdatedAt: userData.UpdatedAt,
+			Email:     userData.Email,
+		}
+
+		respondWithJSON(w, http.StatusOK, payload)
+	}
+
 }
