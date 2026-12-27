@@ -257,16 +257,12 @@ func (cfg *apiConfig) handlerLogin(w http.ResponseWriter, req *http.Request) {
 		respondWithError(w, http.StatusUnauthorized, "Incorrect email or password")
 		return
 	}
-
-	if isValid {
-		payload := user{
-			ID:        userData.ID,
-			CreatedAt: userData.CreatedAt,
-			UpdatedAt: userData.UpdatedAt,
-			Email:     userData.Email,
-		}
-
-		respondWithJSON(w, http.StatusOK, payload)
+	payload := user{
+		ID:        userData.ID,
+		CreatedAt: userData.CreatedAt,
+		UpdatedAt: userData.UpdatedAt,
+		Email:     userData.Email,
 	}
 
+	respondWithJSON(w, http.StatusOK, payload)
 }
