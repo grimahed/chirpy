@@ -1,12 +1,12 @@
 package auth
 
 import (
+	"log"
+	"net/http"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	//"crypto/hmac"
-	//"crypto/sha256"
 )
 
 func TestPasswordHash(t *testing.T) {
@@ -77,7 +77,6 @@ func TestPasswordHash(t *testing.T) {
 	}
 }
 
-// hmac.New(sha256.New, []byte("Coffee"))
 func TestJWT(t *testing.T) {
 	coffeeID := uuid.New()
 	beanID := uuid.New()
@@ -166,5 +165,26 @@ func TestJWT(t *testing.T) {
 	_, err = ValidateJWT(expiredToken, "oofouch")
 	if err == nil {
 		t.Errorf("token %v should be expired!: %v", "oofouch", err)
+	}
+}
+
+func TestBearer(t *testing.T) {
+	headers1 := http.Header{
+		"Authorization": []string{"Bearer iAmNotaTeapot"},
+		"Content-Type":  []string{"application/json"},
+	}
+	headers2 := http.Header{
+		"Accept": []string{"application/json", "text/plain"},
+	}
+
+	cleaned, err := GetBearerToken(headers1)
+	if err != nil {
+		t.Errorf("this is supposed to work: %v", err)
+	}
+	log.Println(cleaned)
+
+	_, err = GetBearerToken(headers2)
+	if err == nil {
+		t.Errorf("this is not supposed to work")
 	}
 }

@@ -96,8 +96,8 @@ func (cfg *apiConfig) handlerValidateAndPost(w http.ResponseWriter, req *http.Re
 	}
 
 	type pleaseChirp struct {
-		Body   string    `json:"body"`
-		UserID uuid.UUID `json:"user_id"`
+		Body  string `json:"body"`
+		Email string `json:"email"`
 	}
 
 	maybe := pleaseChirp{}
@@ -107,9 +107,20 @@ func (cfg *apiConfig) handlerValidateAndPost(w http.ResponseWriter, req *http.Re
 		respondWithError(w, http.StatusBadRequest, "No")
 		return
 	}
-
 	if len(maybe.Body) > 140 {
 		respondWithError(w, 400, "Chirp is too long")
+		return
+	}
+
+	token, err := auth.GetBearerToken(req.Header)
+	if err != nil {
+		respondWithError(w, http.StatusUnauthorized, "Not authorized for use")
+		return
+	}
+
+	parsedID, err := auth.ValidateJWT(token, cfg.scrt)
+	if err != nil {
+		respondWithError(w, http.StatusUnauthorized, "Not authorized for use")
 		return
 	}
 
@@ -117,15 +128,8 @@ func (cfg *apiConfig) handlerValidateAndPost(w http.ResponseWriter, req *http.Re
 
 	params := database.CreateChirpParams{
 		Body:   newBody,
-		UserID: maybe.UserID,
+		UserID: parsedID,
 	}
-	/*type filteredChirp struct {
-		Body string `json:"cleaned_body"`
-	}
-
-	chirp := filteredChirp{
-		Body: newBody,
-	}*/
 
 	chirp, err := cfg.db.CreateChirp(req.Context(), params)
 	if err != nil {
@@ -253,16 +257,173 @@ func (cfg *apiConfig) handlerLogin(w http.ResponseWriter, req *http.Request) {
 	}
 
 	isValid, err := auth.CheckPasswordHash(param.Password, userData.HashedPassword)
-	if isValid == false || err != nil {
+	if !isValid || err != nil {
 		respondWithError(w, http.StatusUnauthorized, "Incorrect email or password")
 		return
 	}
+
+	JWTtoken, err := auth.MakeJWT(userData.ID, cfg.scrt, time.Hour)
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, "Something went wrong")
+		return
+	}
+
+	refreshString := auth.MakeRefreshToken()
+	reParams := database.MakeRefreshTokenParams{
+		Token:  refreshString,
+		UserID: userData.ID,
+	}
+
+	refreshToken, err := cfg.db.MakeRefreshToken(req.Context(), reParams)
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, "Something went wrong")
+		return
+	}
+
 	payload := user{
-		ID:        userData.ID,
-		CreatedAt: userData.CreatedAt,
-		UpdatedAt: userData.UpdatedAt,
-		Email:     userData.Email,
+		ID:            userData.ID,
+		CreatedAt:     userData.CreatedAt,
+		UpdatedAt:     userData.UpdatedAt,
+		Email:         userData.Email,
+		Token:         JWTtoken,
+		Refresh_Token: refreshToken.Token,
 	}
 
 	respondWithJSON(w, http.StatusOK, payload)
+}
+
+func (cfg *apiConfig) handlerRefresh(w http.ResponseWriter, req *http.Request) {
+	token, err := auth.GetBearerToken(req.Header)
+	if err != nil {
+		respondWithError(w, http.StatusUnauthorized, "you are not authorized")
+		return
+	}
+
+	userStuff, err := cfg.db.GetUserWithToken(req.Context(), token)
+	if err != nil {
+		respondWithError(w, http.StatusUnauthorized, "token doesn't exist or is expired")
+		return
+	}
+
+	newToken, err := auth.MakeJWT(userStuff.UsersID, cfg.scrt, time.Hour)
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, "Something went wrong")
+		return
+	}
+
+	payload := struct {
+		Token string `json:"token"`
+	}{
+		Token: newToken,
+	}
+	respondWithJSON(w, http.StatusOK, payload)
+}
+
+func (cfg *apiConfig) handlerRevoke(w http.ResponseWriter, req *http.Request) {
+	token, err := auth.GetBearerToken(req.Header)
+	if err != nil {
+		respondWithError(w, http.StatusUnauthorized, "Not authorized")
+		return
+	}
+
+	exists, err := cfg.db.DoesTokenExist(req.Context(), token)
+	if !exists || err != nil {
+		respondWithError(w, http.StatusUnauthorized, "No valid token")
+		return
+	}
+
+	if err = cfg.db.UpdateToken(req.Context(), token); err != nil {
+		respondWithError(w, http.StatusInternalServerError, "Something went wrong")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (cfg *apiConfig) handlerUpdateUser(w http.ResponseWriter, req *http.Request) {
+	token, err := auth.GetBearerToken(req.Header)
+	if err != nil {
+		respondWithError(w, http.StatusUnauthorized, "Unable to update stuff")
+		return
+	}
+
+	userID, err := auth.ValidateJWT(token, cfg.scrt)
+	if err != nil {
+		respondWithError(w, http.StatusUnauthorized, "No touchy!")
+		return
+	}
+
+	dec := json.NewDecoder(req.Body)
+	var params struct {
+		Password string `json:"password"`
+		Email    string `json:"email"`
+	}
+	if err := dec.Decode(&params); err != nil {
+		respondWithError(w, http.StatusInternalServerError, "Something went wrong")
+		return
+	}
+
+	hashedPassword, err := auth.HashPassword(params.Password)
+	if err != nil {
+		respondWithError(w, http.StatusExpectationFailed, "Unable to complete process")
+		return
+	}
+	updateParams := database.UpdateUserParams{
+		Email:          params.Email,
+		HashedPassword: hashedPassword,
+		ID:             userID,
+	}
+	if err := cfg.db.UpdateUser(req.Context(), updateParams); err != nil {
+		respondWithError(w, http.StatusInternalServerError, "Something went wrong")
+		return
+	}
+
+	updateResponse := struct {
+		Email string `json:"email"`
+	}{Email: params.Email}
+
+	respondWithJSON(w, http.StatusOK, updateResponse)
+}
+
+func (cfg *apiConfig) handlerDeleteChirp(w http.ResponseWriter, req *http.Request) {
+	token, err := auth.GetBearerToken(req.Header)
+	if err != nil {
+		respondWithError(w, http.StatusUnauthorized, "not authorized to do this")
+		return
+	}
+
+	userID, err := auth.ValidateJWT(token, cfg.scrt)
+	if err != nil {
+		respondWithError(w, http.StatusUnauthorized, "not authorized to do this")
+		return
+	}
+
+	maybeID := req.PathValue("chirpID")
+	chirpID, err := uuid.Parse(maybeID)
+	if err != nil {
+		respondWithError(w, http.StatusNotFound, "Couldn't locate chirp")
+		return
+	}
+
+	chirp, err := cfg.db.GetChirp(req.Context(), chirpID)
+	if err != nil {
+		respondWithError(w, http.StatusNotFound, "Deletion cannot be performed")
+		return
+	}
+
+	if userID != chirp.UserID {
+		respondWithError(w, http.StatusForbidden, "Deletion cannot be performed")
+		return
+	}
+	params := database.DeleteChirpParams{
+		ID:     chirpID,
+		UserID: userID,
+	}
+
+	if err := cfg.db.DeleteChirp(req.Context(), params); err != nil {
+		respondWithError(w, http.StatusInternalServerError, "Something went wrong")
+		return
+	}
+
+	w.WriteHeader(http.StatusNoContent)
+
 }

@@ -1,8 +1,12 @@
 package auth
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"log"
+	"net/http"
+	"strings"
 	"time"
 
 	"github.com/alexedwards/argon2id"
@@ -58,7 +62,6 @@ func MakeJWT(userID uuid.UUID, tokenSecret string, expiresIn time.Duration) (str
 }
 
 func ValidateJWT(tokenString, tokenSecret string) (uuid.UUID, error) {
-
 	token, err := jwt.ParseWithClaims(tokenString, &jwt.RegisteredClaims{}, func(token *jwt.Token) (any, error) {
 		return []byte(tokenSecret), nil
 	})
@@ -76,4 +79,22 @@ func ValidateJWT(tokenString, tokenSecret string) (uuid.UUID, error) {
 		return uuid.Nil, err
 	}
 	return parsedID, nil
+}
+
+func GetBearerToken(headers http.Header) (string, error) {
+	_, exists := headers["Authorization"]
+	if !exists {
+		return "", errors.New("header required not found")
+	}
+	token := headers["Authorization"]
+	joinedToken := strings.Join(token, "")
+	trimOffHeader := strings.TrimPrefix(joinedToken, "Bearer")
+	cleanedToken := strings.TrimSpace(trimOffHeader)
+	return cleanedToken, nil
+}
+
+func MakeRefreshToken() string {
+	b := make([]byte, 32)
+	rand.Read(b)
+	return hex.EncodeToString(b)
 }
