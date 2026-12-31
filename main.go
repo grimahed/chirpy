@@ -22,6 +22,14 @@ type apiConfig struct {
 	db             *database.Queries
 	pf             string
 	scrt           string
+	pKey           string
+}
+
+type webHook struct {
+	Event string `json:"event"`
+	Data  struct {
+		UserID uuid.UUID `json:"user_id"`
+	}
 }
 
 type user struct {
@@ -31,6 +39,7 @@ type user struct {
 	Email         string    `json:"email"`
 	Token         string    `json:"token"`
 	Refresh_Token string    `json:"refresh_token"`
+	IsChirpyRed   bool      `json:"is_chirpy_red"`
 }
 
 func main() {
@@ -38,7 +47,7 @@ func main() {
 	dbURL := os.Getenv("DB_URL")
 	platform := os.Getenv("PLATFORM")
 	secret := os.Getenv("SECRET")
-
+	polkaKey := os.Getenv("POLKA_KEY")
 	db, err := sql.Open("postgres", dbURL)
 	if err != nil {
 		log.Fatal(err)
@@ -50,6 +59,7 @@ func main() {
 		db:             dbQueries,
 		pf:             platform,
 		scrt:           secret,
+		pKey:           polkaKey,
 	}
 
 	ServeMux := http.NewServeMux()
@@ -74,6 +84,7 @@ func main() {
 	ServeMux.HandleFunc("POST /api/refresh", apiCfg.handlerRefresh)
 	ServeMux.HandleFunc("POST /api/revoke", apiCfg.handlerRevoke)
 	ServeMux.HandleFunc("PUT /api/users", apiCfg.handlerUpdateUser)
+	ServeMux.HandleFunc("POST /api/polka/webhooks", apiCfg.handlerUpgradeUser)
 	ServeMux.HandleFunc("GET /api/chirps", apiCfg.handlerGetChirps)
 	ServeMux.HandleFunc("GET /api/chirps/{chirpID}", apiCfg.handlerGetChirp)
 	ServeMux.HandleFunc("DELETE /api/chirps/{chirpID}", apiCfg.handlerDeleteChirp)

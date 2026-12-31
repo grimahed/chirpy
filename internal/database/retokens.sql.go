@@ -30,7 +30,8 @@ SELECT
     rt.token,
     rt.created_at,
     rt.expires_at,
-    u.id AS users_id
+    u.id AS users_id,
+    u.is_chirpy_red
 FROM refresh_tokens rt
 INNER JOIN users u ON rt.user_id = u.id
     WHERE token = $1
@@ -39,10 +40,11 @@ INNER JOIN users u ON rt.user_id = u.id
 `
 
 type GetUserWithTokenRow struct {
-	Token     string
-	CreatedAt time.Time
-	ExpiresAt time.Time
-	UsersID   uuid.UUID
+	Token       string
+	CreatedAt   time.Time
+	ExpiresAt   time.Time
+	UsersID     uuid.UUID
+	IsChirpyRed bool
 }
 
 func (q *Queries) GetUserWithToken(ctx context.Context, token string) (GetUserWithTokenRow, error) {
@@ -53,6 +55,7 @@ func (q *Queries) GetUserWithToken(ctx context.Context, token string) (GetUserWi
 		&i.CreatedAt,
 		&i.ExpiresAt,
 		&i.UsersID,
+		&i.IsChirpyRed,
 	)
 	return i, err
 }

@@ -10,6 +10,9 @@ VALUES (
 )
 RETURNING *;
 
+-- name: GetUser :one
+SELECT * FROM users WHERE email = $1;
+
 -- name: UpdateUser :exec
 UPDATE users 
 	SET
@@ -19,13 +22,12 @@ UPDATE users
 WHERE
 	id = $3;
 
-
--- name: GetUser :one
-
-SELECT * FROM users WHERE email = $1;
+-- name: UpgradeUser :execrows
+UPDATE users
+	SET is_chirpy_red = true
+WHERE
+	id = $1;
 
 -- name: DeleteUsers :exec
-
 DELETE FROM users;
-
 

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -176,27 +177,69 @@ func (cfg *apiConfig) handlerGetChirp(w http.ResponseWriter, req *http.Request) 
 }
 
 func (cfg *apiConfig) handlerGetChirps(w http.ResponseWriter, req *http.Request) {
-	Chirps, err := cfg.db.GetAllChirps(req.Context())
-	if err != nil {
-		log.Printf("%v", err)
-		respondWithError(w, 500, "bird not found, or bird failed flight")
-		return
-	}
+	idString := req.URL.Query().Get("author_id")
+	sortParam := req.URL.Query().Get("sort")
 
-	chirpArray := make([]Chirp, 0, len(Chirps))
+	if idString != "" {
 
-	for i := range Chirps {
-		chirpGotten := Chirp{
-			ID:        Chirps[i].ID,
-			CreatedAt: Chirps[i].CreatedAt,
-			UpdatedAt: Chirps[i].UpdatedAt,
-			Body:      Chirps[i].Body,
-			UserID:    Chirps[i].UserID,
+		authorID, err := uuid.Parse(idString)
+		if err != nil {
+			respondWithError(w, http.StatusInternalServerError, "Unable to parse ID, or ID is invalid")
+			return
 		}
-		chirpArray = append(chirpArray, chirpGotten)
-	}
+		usersChirps, err := cfg.db.GetAllChirpsFromUser(req.Context(), authorID)
+		chirpArray := make([]Chirp, 0, len(usersChirps))
 
-	respondWithJSON(w, http.StatusOK, chirpArray)
+		for i := range usersChirps {
+			chirpGotten := Chirp{
+				ID:        usersChirps[i].ID,
+				CreatedAt: usersChirps[i].CreatedAt,
+				UpdatedAt: usersChirps[i].UpdatedAt,
+				Body:      usersChirps[i].Body,
+				UserID:    usersChirps[i].AuthorID,
+			}
+			chirpArray = append(chirpArray, chirpGotten)
+		}
+
+		switch sortParam {
+		case "asc":
+			respondWithJSON(w, http.StatusOK, chirpArray)
+
+		case "desc":
+			sort.Slice(chirpArray, func(i, j int) bool { return chirpArray[i].CreatedAt.After(chirpArray[j].CreatedAt) })
+			respondWithJSON(w, http.StatusOK, chirpArray)
+		}
+
+	} else {
+		Chirps, err := cfg.db.GetAllChirps(req.Context())
+		if err != nil {
+			log.Printf("%v", err)
+			respondWithError(w, 500, "bird not found, or bird failed flight")
+			return
+		}
+
+		chirpArray := make([]Chirp, 0, len(Chirps))
+
+		for i := range Chirps {
+			chirpGotten := Chirp{
+				ID:        Chirps[i].ID,
+				CreatedAt: Chirps[i].CreatedAt,
+				UpdatedAt: Chirps[i].UpdatedAt,
+				Body:      Chirps[i].Body,
+				UserID:    Chirps[i].UserID,
+			}
+			chirpArray = append(chirpArray, chirpGotten)
+		}
+
+		switch sortParam {
+		case "asc":
+			respondWithJSON(w, http.StatusOK, chirpArray)
+
+		case "desc":
+			sort.Slice(chirpArray, func(i, j int) bool { return chirpArray[i].CreatedAt.After(chirpArray[j].CreatedAt) })
+			respondWithJSON(w, http.StatusOK, chirpArray)
+		}
+	}
 }
 
 func (cfg *apiConfig) handlerCreateUser(w http.ResponseWriter, req *http.Request) {
@@ -230,10 +273,11 @@ func (cfg *apiConfig) handlerCreateUser(w http.ResponseWriter, req *http.Request
 	}
 
 	payload := user{
-		ID:        userData.ID,
-		CreatedAt: userData.CreatedAt,
-		UpdatedAt: userData.UpdatedAt,
-		Email:     userData.Email,
+		ID:          userData.ID,
+		CreatedAt:   userData.CreatedAt,
+		UpdatedAt:   userData.UpdatedAt,
+		Email:       userData.Email,
+		IsChirpyRed: userData.IsChirpyRed,
 	}
 
 	respondWithJSON(w, http.StatusCreated, payload)
@@ -287,6 +331,7 @@ func (cfg *apiConfig) handlerLogin(w http.ResponseWriter, req *http.Request) {
 		Email:         userData.Email,
 		Token:         JWTtoken,
 		Refresh_Token: refreshToken.Token,
+		IsChirpyRed:   userData.IsChirpyRed,
 	}
 
 	respondWithJSON(w, http.StatusOK, payload)
@@ -312,9 +357,11 @@ func (cfg *apiConfig) handlerRefresh(w http.ResponseWriter, req *http.Request) {
 	}
 
 	payload := struct {
-		Token string `json:"token"`
+		Token       string `json:"token"`
+		IsChirpyRed bool   `json:"is_chirpy_red"`
 	}{
-		Token: newToken,
+		Token:       newToken,
+		IsChirpyRed: userStuff.IsChirpyRed,
 	}
 	respondWithJSON(w, http.StatusOK, payload)
 }
@@ -377,9 +424,15 @@ func (cfg *apiConfig) handlerUpdateUser(w http.ResponseWriter, req *http.Request
 		return
 	}
 
+	userStuff, err := cfg.db.GetUser(req.Context(), updateParams.Email)
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, "Something went wrong while updating")
+		return
+	}
 	updateResponse := struct {
-		Email string `json:"email"`
-	}{Email: params.Email}
+		Email       string `json:"email"`
+		IsChirpyRed bool   `json:"is_chirpy_red"`
+	}{Email: params.Email, IsChirpyRed: userStuff.IsChirpyRed}
 
 	respondWithJSON(w, http.StatusOK, updateResponse)
 }
@@ -424,6 +477,46 @@ func (cfg *apiConfig) handlerDeleteChirp(w http.ResponseWriter, req *http.Reques
 		return
 	}
 
+	w.WriteHeader(http.StatusNoContent)
+
+}
+
+func (cfg *apiConfig) handlerUpgradeUser(w http.ResponseWriter, req *http.Request) {
+	apiKey, err := auth.GetAPIKey(req.Header)
+	if err != nil {
+		respondWithError(w, http.StatusUnauthorized, "Not authorized without apiKey")
+		return
+	}
+
+	if apiKey != cfg.pKey {
+		respondWithError(w, http.StatusUnauthorized, "invalid key")
+		return
+	}
+
+	dec := json.NewDecoder(req.Body)
+
+	maybeUpgrade := webHook{}
+
+	if err := dec.Decode(&maybeUpgrade); err != nil {
+		respondWithError(w, http.StatusBadRequest, "Unable to upgrade")
+		return
+	}
+
+	if maybeUpgrade.Event != "user.upgraded" {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+
+	numRow, err := cfg.db.UpgradeUser(req.Context(), maybeUpgrade.Data.UserID)
+	if err != nil {
+		respondWithError(w, http.StatusInternalServerError, "Something went wrong")
+		return
+	}
+
+	if numRow == 0 {
+		respondWithError(w, http.StatusNotFound, "Can't upgrade an account that doesn't exist")
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 
 }

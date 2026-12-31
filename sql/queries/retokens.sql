@@ -26,7 +26,8 @@ SELECT
     rt.token,
     rt.created_at,
     rt.expires_at,
-    u.id AS users_id
+    u.id AS users_id,
+    u.is_chirpy_red
 FROM refresh_tokens rt
 INNER JOIN users u ON rt.user_id = u.id
     WHERE token = $1

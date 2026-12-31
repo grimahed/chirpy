@@ -98,3 +98,17 @@ func MakeRefreshToken() string {
 	rand.Read(b)
 	return hex.EncodeToString(b)
 }
+
+func GetAPIKey(headers http.Header) (string, error) {
+	_, exists := headers["Authorization"]
+
+	if !exists {
+		return "", errors.New("required header doesn't exist")
+	}
+
+	token := headers["Authorization"]
+	joinedtoken := strings.Join(token, "")
+	trimOffHeader := strings.TrimPrefix(joinedtoken, "ApiKey")
+	cleanedToken := strings.TrimSpace(trimOffHeader)
+	return cleanedToken, nil
+}
