@@ -3,6 +3,7 @@ Welcome to the offbrand Twitter! (I will not refer to it as X, not sorry Elon)
 DO NOT USE THIS AS AN OFFICIAL PRODUCT TO MARKET
 
 This uses postgresql and the Go toolchain, responses and fields are in json.
+You will need to make your own .env file with SECRET_KEY, DB_URL, POLKA_KEY, and PLATFORM="dev" if you actually want to be authorized for any deep dev work
 
 <img width="791" height="296" alt="Screenshot 2026-12-31 072845" src="https://github.com/user-attachments/assets/315d54ad-bb38-4409-b32e-99d642411ac3" />
 
